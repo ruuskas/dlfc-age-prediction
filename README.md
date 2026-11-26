@@ -27,7 +27,7 @@ Neuroscience (Cam-CAN) website: https://camcan-archive.mrc-cbu.cam.ac.uk/dataacc
 
 The source-space functional connectivity estimation and preprocessing pipeline
 is implemented separately (Ruuskanen et al., Human Brain Mapping 2026). Its code
-is available at https://github.com/ruuskas/rs-fc-pipeline-ruuskanenHBM2026.
+is available at https://zenodo.org/records/24560413.
 
 ## Configuration
 Before running any of the code, specify the dataset path in `config.py`. You likely need to modify
