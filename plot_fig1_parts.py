@@ -1,22 +1,34 @@
-"""Plot the graphical elements for Figure 1."""
+"""Plot the graphical elements of Fig. 1 (assembled by hand).
 
-from pathlib import Path
+The 3D parts (MEG helmet, parcellation, brain maps) render with pyvistaqt;
+without a display, run with QT_QPA_PLATFORM=offscreen.
+"""
+
 
 import matplotlib.pyplot as plt
+import mne
 import numpy as np
 import pandas as pd
 import seaborn as sns
-from matplotlib import font_manager
 from matplotlib import colors as mcolors
 
-from config import analysis_root
-from filenames import FileNames
-from viz_utils import (visualize_connectivity_circular, desaturate,
-                       numpy_to_stc, visualize_source_estimate)
+from config import (analysis_root, bids_dir, freqs, source_data_dir,
+                    subjects_dir)
+from filenames import FileNames, SubFileNames
 from utils import min_max_scale
+from viz_utils import (crop_brain_image, desaturate, numpy_to_stc,
+                       visualize_connectivity_circular,
+                       visualize_source_estimate)
 
 fn = FileNames(analysis_root)
-bold = font_manager.FontProperties(family='Arial', weight='bold')
+# Example ROIs for the occlusion and pattern illustrations: the AEC
+# standardized row-col ROIs selected in at least half of the outer folds
+# (dl_04_pattern_analysis), in the parcel order of the FC matrices
+_parcels = pd.read_csv(fn.pattern_stats('parcels'))
+ROI_PARCELS = np.sort(_parcels[(_parcels['dataset'] == 'AEC')
+                               & (_parcels['component'] == 'standardized')
+                               & (_parcels['selection_frequency'] >= 0.5)]
+                      ['parcel'].to_numpy())
 
 sns.set_theme(
     style='white', context='paper',
@@ -24,13 +36,63 @@ sns.set_theme(
 )
 plt.style.use('./style.mplstyle')
 cm = 1 / 2.54
+DPI = 1200
+subject = 'sub-CC120208'
+sub_fn = SubFileNames(source_data_dir, analysis_root, subject)
+
+
+def connectivity(method):
+    """The example subject's min-max scaled FC (lower triangle, all
+    frequencies)."""
+    return min_max_scale(np.load(getattr(sub_fn, f'source_{method}')))
+
+
+def full_matrix(method, freq_idx):
+    """The full (symmetric) matrix at one frequency, as in fc_02."""
+    con = connectivity(method)[..., freq_idx]
+    return con + con.T
+
+
+def framed_matrix(image, overlay=None):
+    """A 2.3 cm matrix image (Blues, 0-0.8) with a frame and no ticks."""
+    fig, ax = plt.subplots(figsize=(2.3*cm, 2.3*cm))
+    ax.imshow(image, cmap='Blues', vmin=0, vmax=0.8, interpolation='nearest')
+    if overlay is not None:
+        ax.imshow(overlay, interpolation='nearest')
+    ax.set_xticks([])
+    ax.set_yticks([])
+    for spine in ax.spines.values():
+        spine.set_visible(True)
+    return fig
+
+
+def colorbar(fname, label, vmin, vmax):
+    """A stand-alone vertical colorbar (Blues) with three ticks."""
+    fig = plt.figure(figsize=(1.3*cm, 2*cm))
+    cax = fig.add_axes([0.3, 0.05, 0.15, 0.9])
+    sm = plt.cm.ScalarMappable(cmap=plt.cm.Blues,
+                               norm=mcolors.Normalize(vmin=vmin, vmax=vmax))
+    sm.set_array([])
+    cbar = fig.colorbar(sm, cax=cax, orientation='vertical')
+    cbar.set_label(label, fontsize=7, labelpad=3)
+    cbar.set_ticks([vmin, (vmin + vmax) / 2, vmax])
+    cbar.ax.tick_params(labelsize=6, length=2, width=0.5, direction='out')
+    cbar.outline.set_linewidth(0.5)
+    fig.savefig(fn.figure_dir / fname, transparent=True, dpi=DPI)
+
+
+def brain_map(values, fname):
+    """The four views of one value per parcel (Blues, 0.2-0.4)."""
+    visualize_source_estimate(
+        numpy_to_stc(values, 'aparc_nimeg', subjects_dir),
+        fn.figure_dir / fname, subjects_dir, colormap='Blues',
+        clim=dict(kind='value', lims=[0.2, 0.3, 0.4]),
+        figsize=(4*cm, 4*cm), dpi=DPI)
+
 
 #%% Plot age histogram
-included_subjects = pd.read_csv(
-    "/m/nbe/scratch/restmeg/data/camcan-bids/processed/aggregated/"
-    "mean_flip_cwt_morlet_5_aparc_nimeg/included_subjects.csv", index_col=0)
-participants = pd.read_csv("/m/nbe/scratch/restmeg/data/"
-                           "camcan-bids/rawdata/participants.tsv", sep='\t')
+included_subjects = pd.read_csv(fn.included_subjects, index_col=0)
+participants = pd.read_csv(bids_dir / "rawdata/participants.tsv", sep='\t')
 participants.rename(columns={'participant_id': 'subject'}, inplace=True)
 participants = participants.merge(included_subjects, on='subject', how='inner',
                                   suffixes=(None, "_included"))
@@ -61,27 +123,57 @@ fig.tight_layout()
 fig.savefig(f'{fn.figure_dir}/fig1_camcan_participants.svg', bbox_extra_artists=(lgd,),
             bbox_inches='tight', transparent=True)
 fig.savefig(f"{fn.figure_dir}/fig1_camcan_participants.png", bbox_extra_artists=(lgd,),
-            bbox_inches='tight', dpi=600)
+            bbox_inches='tight', dpi=DPI)
+
+#%% The example subject's MEG data
+raw = mne.io.read_raw_fif(bids_dir / f"derivatives/maxfilter/{subject}/meg/{subject}_task-rest_proc-tsss_meg.fif")
+
+#%% Plot MEG signal traces
+# Five planar gradiometers, 5 s of the resting-state recording, 1-40 Hz,
+# as vector graphics (no resolution limit); each trace scaled by its own
+# robust SD
+TRACE_CHANNELS = ['MEG0642', 'MEG0643', 'MEG0713', 'MEG0712', 'MEG0723']
+TRACE_START, TRACE_LENGTH = 60., 5.
+segment = (raw.copy().pick(TRACE_CHANNELS)
+           .crop(TRACE_START, TRACE_START + TRACE_LENGTH).load_data()
+           .filter(1., 40., verbose=False))
+data, times = segment.get_data(return_times=True)
+times = times - times[0]
+fig, ax = plt.subplots(figsize=(5.2*cm, 2.4*cm))
+for k, (name, trace) in enumerate(zip(TRACE_CHANNELS, data)):
+    scale = 1.4826 * np.median(np.abs(trace - np.median(trace)))
+    ax.plot(times, (trace - np.median(trace)) / scale / 6 - k, color='k',
+            linewidth=0.4)
+    ax.text(-0.02, -k, name, transform=ax.get_yaxis_transform(),
+            ha='right', va='center', fontsize=7)
+ax.set_xlim(0, TRACE_LENGTH)
+ax.set_ylim(-len(TRACE_CHANNELS) + 0.4, 0.6)
+ax.axis('off')
+fig.savefig(fn.figure_dir / f'fig1_{subject}_meg_traces.svg',
+            bbox_inches='tight', transparent=True)
+fig.savefig(fn.figure_dir / f'fig1_{subject}_meg_traces.pdf',
+            bbox_inches='tight', transparent=True)
 
 #%% Plot MEG helmet
-import mne
-bids_dir = Path("/m/nbe/scratch/restmeg/data/camcan-bids")
-subject = 'sub-CC120208'
-raw = mne.io.read_raw_fif(bids_dir / f"derivatives/maxfilter/{subject}/meg/{subject}_task-rest_proc-tsss_meg.fif")
-subjects_dir = Path("/m/nbe/scratch/restmeg/data/camcan-bids/derivatives/recon")
-trans_fname = (bids_dir / f"processed/analysis/{subject}/trans/{subject}-trans.fif")
+trans_fname = source_data_dir / f"{subject}/trans/{subject}-trans.fif"
 bem = mne.read_bem_surfaces(subjects_dir / f"{subject}/bem/{subject}-head.fif")
 
 fig = mne.viz.plot_alignment(info=raw.info, trans=trans_fname, subject=subject, subjects_dir=subjects_dir,
                              surfaces=dict(head=0.5, pial=0.8), meg=dict(helmet=0.1, sensors=0.4), dig=False,
-                             bem=bem, sensor_colors=desaturate('tab:gray', 0.5))
+                             bem=bem, sensor_colors=desaturate('tab:gray', 0.5),
+                             coord_frame='head')
 fig.plotter.set_background('white')
-mne.viz.set_3d_view(fig,
-                    azimuth=50,
-                    elevation=70,
-                    roll=-110,
-                    distance=0.6,
-                    focalpoint=(0, 0, 0))
+# The camera set directly (not by azimuth/elevation/roll, whose conventions
+# depend on the MNE version): in head coordinates (x towards the right ear,
+# y towards the nose, z up, in m), 0.6 m from the head centre, looking from
+# the front right (45 degrees between front and right), 20 degrees above
+# the horizontal plane, with the head upright
+distance, azimuth, elevation = 0.6, np.radians(45), np.radians(20)
+camera = distance * np.array([np.cos(elevation) * np.sin(azimuth),
+                              np.cos(elevation) * np.cos(azimuth),
+                              np.sin(elevation)])
+fig.plotter.camera_position = [tuple(camera), (0, 0, 0), (0, 0, 1)]
+fig.plotter.render()
 fig.plotter.screenshot(fn.figure_dir / 'fig1_sensor_alignment.png', transparent_background=True)
 fig.plotter.close()
 
@@ -123,200 +215,58 @@ for view in ['lat', 'med']:
         images.append(brain.screenshot())
         brain.close()
 for ax, img in zip(axs.flat, images):
-    nonwhite_pix = (img != 0).any(-1)
-    nonwhite_row = nonwhite_pix.any(1)
-    nonwhite_col = nonwhite_pix.any(0)
-    img = img[nonwhite_row][:, nonwhite_col]
-    # The following removes the white background by setting the alpha channel to 0 for white pixels
-    rgba = 255 * np.ones((img.shape[0], img.shape[1], 4), dtype=int)
-    rgba[..., :3] = img
-    white_mask = np.all(img == 0, axis=-1)
-    rgba[white_mask, 3] = 0
-    img = rgba
     ax.tick_params(bottom=False, left=False, labelbottom=False, labelleft=False)
-    ax.imshow(img)
-fig.savefig(fn.figure_dir / f'fig1_parcellation.svg', dpi=600, transparent=True)
-fig.savefig(fn.figure_dir / f'fig1_parcellation.png', dpi=600)
+    # Cropped, with the black background transparent
+    ax.imshow(crop_brain_image(img, transparent_background=True))
+fig.savefig(fn.figure_dir / 'fig1_parcellation.svg', dpi=DPI, transparent=True)
+fig.savefig(fn.figure_dir / 'fig1_parcellation.png', dpi=DPI)
 
 #%% Plot some connectivity matrices
-freqs = np.geomspace(1, 100, 32)
-freq_indices = np.array([8, 10, 13, 16])
-for freq_idx in freq_indices:
-    method_cons = []
+for freq_idx in [8, 10, 13, 16]:
     for method in ['wpli', 'aec']:
-        example_con_sub = np.load(
-            bids_dir / f"processed/analysis/{subject}/connectivity/{subject}_task-rest_proc-tsss_meg_mean_flip_connectivity-"
-                       f"matrix_{method}_cwt_morlet_n-cycles-5_broad_1_000-100_000Hz_aparc_nimeg_averaged.npy")
-        example_con_sub = min_max_scale(example_con_sub)
-        example_con_sub = example_con_sub[..., freq_idx]
-        fig, ax = plt.subplots(figsize=(2.3*cm, 2.3*cm))
-        ax.imshow(example_con_sub if method == 'aec' else example_con_sub.T,
-                  cmap='Blues',
-                  vmin=0,
-                  vmax=0.8)
-        ax.set_xticks([])
-        ax.set_yticks([])
-        for spine in ["top", "right", "bottom", "left"]:
-            ax.spines[spine].set_visible(True)
-        fig.savefig(fn.figure_dir / f'fig1_{subject}_{freqs[freq_idx]:.2f}Hz_{method}_matrix.svg',
-                    dpi=600, transparent=True)
-        method_cons.append(example_con_sub)
-    shared_con = method_cons[0].T + method_cons[1]
-    fig, ax = plt.subplots(figsize=(2.3*cm, 2.3*cm))
-    ax.imshow(shared_con, cmap='Blues', vmin=0, vmax=0.8)
-    ax.set_xticks([])
-    ax.set_yticks([])
-    for spine in ["top", "right", "bottom", "left"]:
-        ax.spines[spine].set_visible(True)
-    fig.savefig(fn.figure_dir / f'fig1_{subject}_{freqs[freq_idx]:.2f}Hz_shared_con_matrix.svg', dpi=600, transparent=True)
+        framed_matrix(full_matrix(method, freq_idx)).savefig(
+            fn.figure_dir / f'fig1_{subject}_{freqs[freq_idx]:.2f}Hz_{method}_matrix.svg',
+            dpi=DPI, transparent=True)
 
-#%% Plot some "fake" ablated connectivity
+#%% Plot an example of occluded connectivity
+# Occlusion (dl_03 --occlusion): all connections of the ROI parcels are
+# replaced by their mean over the subjects (here: all subjects, as an
+# illustration; the analysis uses the outer training set), so they no
+# longer differ between subjects. The occluded rows and columns are shaded
+# grey.
 freq_idx = 16
-example_con_sub = np.load(
-            bids_dir / f"processed/analysis/{subject}/connectivity/{subject}_task-rest_proc-tsss_meg_mean_flip_connectivity-"
-                       f"matrix_{method}_cwt_morlet_n-cycles-5_broad_1_000-100_000Hz_aparc_nimeg_averaged.npy")
-example_con_sub = min_max_scale(example_con_sub)
-example_con_sub = example_con_sub[..., freq_idx]
-example_con_sub[0:20, ...] = 0
-example_con_sub[50:60, ...] = 0
-example_con_sub[85:90, ...] = 0
-example_con_sub[..., 0:20] = 0
-example_con_sub[..., 50:60] = 0
-example_con_sub[..., 85:90] = 0
-fig, ax = plt.subplots(figsize=(2.3*cm, 2.3*cm))
-ax.imshow(example_con_sub, cmap='Blues', vmin=0, vmax=0.8)
-ax.set_xticks([])
-ax.set_yticks([])
-for spine in ["top", "right", "bottom", "left"]:
-    ax.spines[spine].set_visible(True)
-fig.savefig(fn.figure_dir / f'fig1_{subject}_{freqs[freq_idx]:.2f}Hz_ablated_con_matrix.svg', dpi=600, transparent=True)
+occluded = ROI_PARCELS
+example_con_sub = full_matrix('aec', freq_idx)
+group_mean = np.load(fn.fc_data('aec', 'aec'), mmap_mode='r')[
+    ..., freq_idx].mean(0)
+example_con_sub[occluded, :] = group_mean[occluded, :]
+example_con_sub[:, occluded] = group_mean[:, occluded]
+n_parcels = len(example_con_sub)
+mask = np.zeros((n_parcels, n_parcels), bool)
+mask[occluded, :] = True
+mask[:, occluded] = True
+shade = np.zeros((n_parcels, n_parcels, 4))
+shade[mask] = (0.35, 0.35, 0.35, 0.55)
+framed_matrix(example_con_sub, overlay=shade).savefig(
+    fn.figure_dir / f'fig1_{subject}_{freqs[freq_idx]:.2f}Hz_occluded_con_matrix.svg',
+    dpi=DPI, transparent=True)
 
 #%% Plot connectivity circle
-freq_idx = 16
-example_con_sub = np.load(bids_dir / f"processed/analysis/{subject}/connectivity/{subject}_task-rest_proc-tsss_meg_"
-                         f"mean_flip_connectivity-matrix_wpli_cwt_morlet_n-cycles-5_broad_1_000-100_000Hz_"
-                         f"aparc_nimeg_averaged.npy")
-example_con_sub = min_max_scale(example_con_sub)
-example_con_sub = example_con_sub[..., freq_idx]
-con_fname = "example_con.npy"
-np.save(fn.figure_dir / con_fname, example_con_sub)
-
-fig = plt.figure(figsize=(6*cm, 5*cm))
+# wPLI at 10.8 Hz (lower triangle)
+example_con_sub = connectivity('wpli')[..., 16]
 fig = visualize_connectivity_circular(
-    fn.figure_dir / con_fname,
-    fn.figure_dir / f'fig1_{subject}_11Hz_con.svg',
-    subjects_dir,
-    'fsaverage',
-    parcellation='aparc_nimeg',
-    title=f'',
-    colormap='Blues',
-    n_lines=None,
-    names='grouped',
-    padding=12,
-    fontsize_title=7,
-    fontsize_colorbar=6,
-    colorbar_size=0.3,
-    node_width=3,
-    node_linewidth=0.2,
-    linewidth=0.5,
-    fontsize_names=6,
-    fig=fig,
-    vmin=0.,
-    vmax=0.8,
-    colorbar=False,
-    desaturate_factor=0.3,
-)
-fig.savefig(fn.figure_dir / f'fig1_{subject}_11Hz_con.png', dpi=600, transparent=True)
-
-
-fig = plt.figure(figsize=(1.3*cm, 2*cm))
-
-# Create a dedicated axis for the colorbar
-cax = fig.add_axes([0.3, 0.05, 0.15, 0.9])  # [left, bottom, width, height]
-norm = mcolors.Normalize(vmin=0, vmax=0.8)
-cmap = plt.cm.Blues
-sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
-sm.set_array([])
-cbar = fig.colorbar(sm, cax=cax, orientation='vertical')
-# Label and ticks
-cbar.set_label('WPLI (scaled)', fontsize=7, labelpad=3)
-cbar.set_ticks([0.0, 0.4, 0.8])
-# Style ticks
-cbar.ax.tick_params(labelsize=6, length=2, width=0.5, direction='out')
-
-# Optional: thin outline
-cbar.outline.set_linewidth(0.5)
-
-fig.savefig(fn.figure_dir / 'fig1_con_matrix_colorbar.svg',
-            transparent=True, dpi=600)
-
+    example_con_sub, fn.figure_dir / f'fig1_{subject}_11Hz_con.svg',
+    subjects_dir, plt.figure(figsize=(6*cm, 5*cm)), vmin=0., vmax=0.8,
+    desaturate_factor=0.3, dpi=DPI)
+fig.savefig(fn.figure_dir / f'fig1_{subject}_11Hz_con.png', dpi=DPI, transparent=True)
+colorbar('fig1_con_matrix_colorbar.svg', 'wPLI (scaled)', 0, 0.8)
 
 #%% Plot node strength
 ns = np.mean(example_con_sub + example_con_sub.T, axis=0)
-stc = numpy_to_stc(ns, 'aparc_nimeg', subjects_dir=subjects_dir)
-# cmap = set_colormap_alpha(plt.get_cmap("Blues"), alpha=0.5)
-clim = dict(kind='value', lims=[0.2, 0.3, 0.4])
+brain_map(ns, f'fig1_{subject}_11Hz_node_strength.svg')
+colorbar('fig1_node_strength_colorbar.svg', 'Node strength', 0.2, 0.4)
 
-fig = visualize_source_estimate(
-    stc,
-    fn.figure_dir / f'fig1_{subject}_11Hz_node_strength.svg',
-    subjects_dir,
-    colorbar=False,
-    colorbar_label='Node strength',
-    colormap='Blues',
-    backend='pyvistaqt',
-    clim=clim,
-    title='',
-    transparent_overlay=True,
-    transparent_background=True,
-    colorbar_fontsize=7,
-    figsize=(4*cm, 4*cm),
-    alpha=1
-)
-
-fig = plt.figure(figsize=(1.3*cm, 2*cm))
-cax = fig.add_axes([0.3, 0.05, 0.15, 0.9])  # [left, bottom, width, height]
-norm = mcolors.Normalize(vmin=0.2, vmax=0.4)
-cmap = plt.cm.Blues
-sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
-sm.set_array([])
-cbar = fig.colorbar(sm, cax=cax, orientation='vertical')
-# Label and ticks
-cbar.set_label('Node strength', fontsize=7, labelpad=3)
-cbar.set_ticks([0.2, 0.3, 0.4])
-# Style ticks
-cbar.ax.tick_params(labelsize=6, length=2, width=0.5, direction='out')
-
-# Optional: thin outline
-cbar.outline.set_linewidth(0.5)
-
-fig.savefig(fn.figure_dir / 'fig1_node_strength_colorbar.svg',
-            transparent=True, dpi=600)
-
-
-#%% Placeholder informative patterns
-ns = np.mean(example_con_sub + example_con_sub.T, axis=0)
-ns[0:20] = 0
-ns[50:60] = 0
-ns[85:90] = 0
-stc = numpy_to_stc(ns, 'aparc_nimeg', subjects_dir=subjects_dir)
-# cmap = set_colormap_alpha(plt.get_cmap("Blues"), alpha=0.5)
-clim = dict(kind='value', lims=[0.2, 0.3, 0.4])
-
-fig = visualize_source_estimate(
-    stc,
-    fn.figure_dir / f'fig1_{subject}_11Hz_patterns.svg',
-    subjects_dir,
-    colorbar=False,
-    colorbar_label='Node strength',
-    colormap='Blues',
-    backend='pyvistaqt',
-    clim=clim,
-    title='',
-    transparent_overlay=True,
-    transparent_background=True,
-    colorbar_fontsize=7,
-    figsize=(4*cm, 4*cm),
-    alpha=1
-)
-
+#%% Placeholder informative patterns: the example ROIs (the occluded
+# parcels of the occlusion example), coloured by node strength
+ns[np.setdiff1d(np.arange(len(ns)), ROI_PARCELS)] = 0
+brain_map(ns, f'fig1_{subject}_11Hz_patterns.svg')

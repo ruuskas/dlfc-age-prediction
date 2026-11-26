@@ -6,16 +6,16 @@ import numpy as np
 
 # Directory paths
 prefix = Path("/m/nbe/scratch/restmeg")
-source_data_dir = prefix / "data/camcan-bids/processed/analysis/"
-subjects_dir = prefix / "data/camcan-bids/derivatives/recon"
+bids_dir = prefix / "data/camcan-bids"  # Cam-CAN, BIDS
+source_data_dir = bids_dir / "processed/analysis/"
+subjects_dir = bids_dir / "derivatives/recon"
 analysis_root = prefix / "dlfc_age"
-working_directory = prefix / "dlfc_age" / "dlfc_age_pipeline"
 
+# Parcellation
+source_parc = "aparc_nimeg"
+
+# The frequency grid of the FC estimates (Hz)
 freqs = np.geomspace(1, 100, 32)
-# The following line is needed for the sparse freqs analysis only
-freqs = np.array([f for f in freqs if f in np.geomspace(1, 100, 32)[1::2]])
-freq_mask = np.array([1 if f in freqs else 0
-                      for f in np.geomspace(1, 100, 32)]).astype(bool)
 
 fbands = {
     "delta": (1, 4),
@@ -26,13 +26,16 @@ fbands = {
 }
 
 data_ids = [
-    "source_wpli_wpli_minmax_scaled_12folds",
-    "source_aec_wpli_minmax_scaled_12folds",
-    "source_aec_aec_minmax_scaled_12folds",
-    "sensor_wpli_wpli_minmax_scaled_12folds",
-    "sensor_aec_wpli_minmax_scaled_12folds",
-    "sensor_aec_aec_minmax_scaled_12folds"
+    f"{space}_{fc}_minmax_scaled_12folds"
+    for space in ("source", "sensor")
+    for fc in ("wpli_wpli", "aec_aec", "aec_cat_wpli")
+] + [
+    "dummy_12folds"  # Sanity check data from make_dummy_data.py
 ]
+# Labels of the FC inputs in the results, statistics and figures
+FC_LABELS = {"wpli_wpli": "wPLI", "aec_aec": "AEC",
+             "aec_cat_wpli": "AEC + wPLI"}
+COMBINED_LABEL = FC_LABELS["aec_cat_wpli"]
 
 models = [
     "m1_depthwise",

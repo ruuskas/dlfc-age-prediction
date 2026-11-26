@@ -1,0 +1,22 @@
+[project]
+name = "dlfc-age-pipeline"
+version = "0.1.0"
+description = "Age prediction from MEG functional connectivity with deep learning (FC-CNN) and classical ML models"
+readme = "README.md"
+authors = [
+    { name = "Santeri Ruuskanen", email = "santeri.ruuskanen@aalto.fi" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "dill>=0.4.1",
+    "mne-connectivity>=0.9.0",
+    "mne[full]>=1.13.2",
+    "networkx>=3.7",
+    "openpyxl>=3.1.5",
+    "seaborn>=0.13.2",
+    "tensorflow>=2.21.0",
+]
+
+# A set of scripts, not an installable package
+[tool.uv]
+package = false

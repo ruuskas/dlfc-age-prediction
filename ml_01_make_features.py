@@ -1,12 +1,59 @@
-"""Make features for the machine learning models."""
+"""Make features for the machine learning models.
 
+The FC features (FileNames.con_features) and the graph features
+(FileNames.graph_features), from the per-subject min-max scaled FC (fc_03).
+The graph features come from each subject's strongest connections, which
+the min-max scaling (a positive affine map of the subject's values) doesn't
+change: they are the same as those of the unscaled FC.
+"""
+
+import os
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 import networkx as nx
+from joblib import Parallel, delayed
 
-from config import analysis_root, fbands
+from config import analysis_root, fbands, freqs
 from filenames import FileNames
+
+N_JOBS = int(os.environ.get("SLURM_CPUS_PER_TASK", os.cpu_count()))
+
+def binarize_top(fc_s, n_keep):
+    """Return a 0/1 vector with ones at the n_keep strongest connections.
+
+    Works on a new array, so the input is left untouched.
+    """
+    binary = np.zeros(fc_s.shape, dtype=int)
+    binary[np.argsort(fc_s)[-n_keep:]] = 1
+    return binary
+
+
+def graph_metrics(binary, n_nodes, tril_indices):
+    """Global efficiency, average shortest path length, transitivity."""
+    square = np.zeros((n_nodes, n_nodes))
+    square[tril_indices] = binary
+    square = square + square.T  # explicit symmetric adjacency matrix
+    graph = nx.from_numpy_array(square)
+
+    if nx.is_connected(graph):
+        component = graph
+    else:
+        largest = max(nx.connected_components(graph), key=len)
+        component = graph.subgraph(largest)
+
+    return (
+        nx.global_efficiency(graph),
+        nx.average_shortest_path_length(component),
+        nx.transitivity(graph),
+    )
+
+
+def subject_metrics(fc_s, n_keep, n_nodes):
+    """Binarize one subject's FC vector and compute its graph metrics."""
+    tril_indices = np.tril_indices(n_nodes, k=-1)  # cheap, avoids pickling it per task
+    return graph_metrics(binarize_top(fc_s, n_keep), n_nodes, tril_indices)
 
 
 # Init filenames
@@ -16,57 +63,64 @@ fn = FileNames(analysis_root)
 participants = pd.read_csv(fn.included_subjects, header=0, index_col=0)
 subjects = participants["subject"].to_list()
 
-target_density = 0.2
-# Load the AEC and WPLI data for all subjects
+target_density = 0.10
+
 for sensor_space in [True, False]:
+    n_nodes = 204 if sensor_space else 90
+    n_expected = n_nodes * (n_nodes - 1) // 2
+
     for metric in ["wpli", "aec"]:
-        graph_features = pd.DataFrame(index=subjects)
-        fc_features = pd.DataFrame(index=subjects)
-        for fband in fbands.keys():
-            fc_data = np.load(fn.fc_data(metric, "tril",
-                                         minmax=False,
-                                         sensor_space=sensor_space,
-                                         fband=fband))
-            # fc_data has shape (n_subjects, n_nodes, n_nodes)
-            n_nodes = fc_data.shape[1]
-            tril_indices = np.tril_indices(n_nodes, k=-1)
-            fc_flat = fc_data[:, tril_indices[0], tril_indices[1]]
-            np.save(fn.fc_flat(metric, fband, sensor_space), fc_flat)
-            fc_features_fband = pd.DataFrame(
-                data=fc_flat, index=subjects,
-                columns=[f"{metric}_fc_{fband}_{i}"
-                         for i in range(fc_flat.shape[1])])
-            fc_features = pd.concat([fc_features, fc_features_fband],
-                                    axis=1)
+        for freq_domain in ["fbands", "freqs"]:
+            if freq_domain == "freqs":
+                freq_list = list(freqs)
+                fc_flat_all = np.load(fn.fc_flat(metric, "freqs", sensor_space))
+            else:
+                freq_list = list(fbands.keys())
 
-            # make binary graphs by keeping only the top n_keep connections
-            n_keep = int(target_density *
-                         (fc_data.shape[1] * (fc_data.shape[1] - 1)) / 2)
-            global_efficiencies = []
-            avg_shortest_path_lengths = []
-            transitivity_values = []
+            graph_features = xr.DataArray(
+                np.zeros((len(subjects), 3, len(freq_list))),
+                dims=["subject", "metric", "fband"],
+                coords=dict(
+                    subject=subjects,
+                    metric=["ge", "avgspl", "transitivity"],
+                    fband=freq_list,
+                ),
+            )
+            con_features = []
 
-            for fc_s in fc_data:
-                fc_s_flat = fc_s.flatten()
-                indices_sorted = np.argsort(fc_s_flat)
-                fc_s_flat[indices_sorted[:-n_keep]] = 0
-                fc_s_flat[indices_sorted[-n_keep:]] = 1
-                fc_s_thresholded = fc_s_flat.reshape(fc_s.shape).astype(int)
-                graph = nx.from_numpy_array(fc_s_thresholded)
-                global_efficiencies.append(nx.global_efficiency(graph))
-                if nx.is_connected(graph):
-                    avg_shortest_path_lengths.append(
-                        nx.average_shortest_path_length(graph))
+            for f_idx, fband in enumerate(freq_list):
+                if freq_domain == "fbands":
+                    fc_flat = np.load(fn.fc_flat(metric, fband, sensor_space))
                 else:
-                    largest_component = max(nx.connected_components(graph),
-                                            key=len)
-                    subgraph = graph.subgraph(largest_component)
-                    avg_shortest_path_lengths.append(
-                        nx.average_shortest_path_length(subgraph))
-                transitivity_values.append(nx.transitivity(graph))
+                    fc_flat = fc_flat_all[..., f_idx]
+                # shape of fc_flat is (n_subjects, n_connections)
 
-            graph_features[f"{metric}_ge_{fband}"] = global_efficiencies
-            graph_features[f"{metric}_avgspl_{fband}"] = avg_shortest_path_lengths
-            graph_features[f"{metric}_transitivity_{fband}"] = transitivity_values
-        graph_features.to_csv(fn.graph_features(metric, sensor_space))
-        fc_features.to_csv(fn.con_features(metric, sensor_space))
+                n_connections = fc_flat.shape[1]
+                assert n_connections == n_expected, (
+                    f"Expected {n_expected} connections, got {n_connections}")
+
+                con_features.append(fc_flat.copy())
+
+                n_keep = int(target_density * n_connections)
+                results = Parallel(n_jobs=N_JOBS)(
+                    delayed(subject_metrics)(fc_s, n_keep, n_nodes) for fc_s in
+                    fc_flat
+                )
+                graph_features[:, :, f_idx] = np.array(
+                    results)  # (n_subjects, 3)
+
+            output_metric = f"{metric}_freqs" if freq_domain == "freqs" else metric
+            graph_features.to_netcdf(
+                fn.graph_features(output_metric, sensor_space),
+                engine='netcdf4')
+
+            # shape (n_subjects, n_fbands, n_connections)
+            con_features = np.array(con_features).transpose(1, 0, 2)
+            con_features = xr.DataArray(
+                con_features,
+                dims=["subject", "fband", "connection"],
+                coords=dict(subject=subjects, fband=freq_list),
+            )
+            con_features.to_netcdf(
+                fn.con_features(output_metric, sensor_space),
+                engine='netcdf4')

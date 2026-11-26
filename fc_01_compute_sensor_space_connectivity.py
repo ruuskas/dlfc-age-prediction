@@ -44,7 +44,8 @@ np.save(fn_sub.sensor_wpli, wpli)
 print("Computing AEC...")
 sfreq = epochs.info["sfreq"]
 epochs = epochs.get_data()
-for i, freq in enumerate(freqs):
+aec = []
+for freq in freqs:
     print("analysing frequency: ", freq)
     tfr = tfr_array_morlet(
         epochs,
@@ -62,9 +63,6 @@ for i, freq in enumerate(freqs):
         orthogonalize="pairwise")
     aec_f = aec_f.combine()
     aec_f = aec_f.get_data(output="dense").squeeze()
-    aec_f = np.tril(aec_f, k=-1)
-    if i == 0:
-        aec = aec_f[..., np.newaxis]
-    else:
-        aec = np.dstack([aec, aec_f])
-np.save(fn_sub.sensor_aec, aec)
+    aec.append(np.tril(aec_f, k=-1))
+# shape (n_channels, n_channels, n_freqs)
+np.save(fn_sub.sensor_aec, np.stack(aec, axis=-1))

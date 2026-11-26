@@ -24,6 +24,12 @@ lines.markeredgewidth : 0.2
 font.size : 8
 font.family: sans-serif
 font.sans-serif: Arial
+# Math text ($R^2$, $r$) in Arial too
+mathtext.fontset: custom
+mathtext.rm: Arial
+mathtext.it: Arial:italic
+mathtext.bf: Arial:bold
+mathtext.sf: Arial
 axes.linewidth : 0.8
 axes.titlesize : 10
 axes.labelsize : 8

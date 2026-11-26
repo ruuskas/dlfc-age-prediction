@@ -2,12 +2,12 @@
 #SBATCH --job-name=sensor_space_pipeline
 #SBATCH --time=01:00:00
 #SBATCH --mem=8G
-#SBATCH --array=0-576
+#SBATCH --array=0-575
 #SBATCH --cpus-per-task=4
 #SBATCH --output=/scratch/nbe/restmeg/dlfc_age/slurm_logs/sensor_analysis_-%A_%a.out
 
 PIPELINE_PATH=/scratch/nbe/restmeg/dlfc_age/dlfc_age_pipeline
-SUBJECTS_FILE=/m/nbe/scratch/restmeg/dlfc_age/data/included_subjects.csv
+SUBJECTS_FILE=/scratch/nbe/restmeg/dlfc_age/data/included_subjects.csv
 
 ml purge
 ml mamba

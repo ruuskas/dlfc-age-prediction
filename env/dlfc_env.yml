@@ -1,21 +1,24 @@
 name: agepred
 channels:
   - conda-forge
-  - defaults
 dependencies:
   - python
   - pip
   - numpy
   - scipy
   - matplotlib
-  - tqdm
+  - seaborn
   - pandas
   - scikit-learn
-  - statsmodels
-  - jupyter
   - joblib
   - xarray
+  - netcdf4
+  - networkx
+  - dill
+  - openpyxl
   - tensorflow
   - mne
+  - mne-connectivity
   - pip:
-    - git+https://github.com/zubara/mneflow.git
+    # The FC-CNN models: the fork github.com/ruuskas/mneflow, branch dev
+    - git+https://github.com/ruuskas/mneflow.git@dev
