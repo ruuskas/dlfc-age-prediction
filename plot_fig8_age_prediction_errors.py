@@ -45,7 +45,7 @@ dummy_results = pd.read_csv(fn.dummy_model_results)
 dummy_results = dummy_results[
     dummy_results['fold'].astype(str).str.fullmatch(r'\d+')].copy()
 dummy_results['fold'] = dummy_results['fold'].astype(int)
-dummy_results['model'] = 'Dummy'
+dummy_results['model'] = 'Null model'
 dummy_results['features'] = 'Mean Age'
 dummy_results['level'] = ''
 dummy_results['fc'] = ''
@@ -62,7 +62,7 @@ results['label'] = (
 palette = {
     **{m: '#E18335' for m in ML_MODELS},
     'DL': '#1E91D6',
-    'Dummy': '#A0A0A0',
+    'Null model': '#A0A0A0',
     "FC-CNN": '#1E91D6',
     "ML models": '#E18335',
 }

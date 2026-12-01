@@ -200,14 +200,14 @@ tabs['Fig 7'] = [
      pd.DataFrame({'Band': uniform.index, 'Share': uniform.to_numpy()})),
 ]
 
-# --- Fig. 8: every model and feature set, and the dummy model
+# --- Fig. 8: every model and feature set, and the null model
 ml_all = results[results['model'].isin(ML_MODELS)
                  & results['features'].isin(FEATURES)]
 dummy = pd.read_csv(fn.dummy_model_results)
 dummy = dummy[dummy['fold'].astype(str).str.fullmatch(r'\d+')]
 fig8 = pd.concat([
     fold_rows(pd.concat([dl, ml_all]), features=True),
-    pd.DataFrame({'Model': 'Dummy (mean age of the training subjects)',
+    pd.DataFrame({'Model': 'Null model (mean age of the training subjects)',
                   'Features': 'None', 'Level': 'None', 'Input': 'None',
                   'Outer fold': dummy['fold'].astype(int) + 1,
                   MAE: dummy['mae_folds']}),
